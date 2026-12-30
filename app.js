@@ -109,6 +109,7 @@
   };
   let activeChart = "donut";
   let pendingConfirmAction = null;
+  let lastReportPlainText = "";
 
   // DOM 元素
   const el = {
@@ -143,6 +144,7 @@
     donutChartView: document.getElementById("donutChartView"),
     barChartView: document.getElementById("barChartView"),
 
+    btnHealthReport: document.getElementById("btnHealthReport"),
     btnExportCsv: document.getElementById("btnExportCsv"),
     btnImportCsv: document.getElementById("btnImportCsv"),
     csvFileInput: document.getElementById("csvFileInput"),
@@ -163,6 +165,11 @@
     recycleList: document.getElementById("recycleList"),
     recycleCountText: document.getElementById("recycleCountText"),
     btnEmptyRecycle: document.getElementById("btnEmptyRecycle"),
+
+    reportModal: document.getElementById("reportModal"),
+    reportScopeText: document.getElementById("reportScopeText"),
+    reportContent: document.getElementById("reportContent"),
+    btnCopyReport: document.getElementById("btnCopyReport"),
 
     confirmModal: document.getElementById("confirmModal"),
     confirmTitle: document.getElementById("confirmTitle"),
@@ -694,6 +701,303 @@
     openModal(el.confirmModal);
   }
 
+  // 生成经营体检报告数据与渲染
+  function buildHealthReport(list) {
+    let totalIncome = 0;
+    let totalExpense = 0;
+    let topIncomeTx = null;
+    const expenseByCat = new Map();
+
+    list.forEach((t) => {
+      const amt = Number(t.amount) || 0;
+      if (t.type === "income") {
+        totalIncome += amt;
+        if (!topIncomeTx || amt > Number(topIncomeTx.amount)) {
+          topIncomeTx = t;
+        }
+      } else {
+        totalExpense += amt;
+        expenseByCat.set(t.category, (expenseByCat.get(t.category) || 0) + amt);
+      }
+    });
+
+    const netProfit = totalIncome - totalExpense;
+    const profitMargin = totalIncome > 0 ? (netProfit / totalIncome) * 100 : null;
+    const ratio = totalExpense > 0 ? totalIncome / totalExpense : totalIncome > 0 ? Infinity : 0;
+
+    // 找出最大支出分类 & 所有占比 > 40% 的分类
+    const sortedExpenses = Array.from(expenseByCat.entries()).sort((a, b) => b[1] - a[1]);
+    const topExpenseCat = sortedExpenses.length > 0
+      ? {
+          category: sortedExpenses[0][0],
+          amount: sortedExpenses[0][1],
+          pct: totalExpense > 0 ? (sortedExpenses[0][1] / totalExpense) * 100 : 0
+        }
+      : null;
+
+    const alerts = [];
+    if (netProfit < 0) {
+      alerts.push({
+        type: "danger",
+        text: `当前处于净亏损状态，净亏损 ${formatCurrency(Math.abs(netProfit))}，支出已超过收入，请立即核查现金流。`
+      });
+    }
+    sortedExpenses.forEach(([cat, amt]) => {
+      const pct = totalExpense > 0 ? (amt / totalExpense) * 100 : 0;
+      if (pct > 40) {
+        alerts.push({
+          type: "warning",
+          text: `「${cat}」占总支出 ${pct.toFixed(1)}%（${formatCurrency(amt)}），单一成本占比偏高（超过 40% 警戒线）。`
+        });
+      }
+    });
+
+    // 经营健康度评分（0–100）：依据利润率与收支比综合计算
+    let score = 50;
+    if (list.length === 0) {
+      score = 0;
+    } else if (totalIncome === 0 && totalExpense > 0) {
+      score = 20;
+    } else if (totalExpense === 0 && totalIncome > 0) {
+      score = 95;
+    } else {
+      // 利润率维度（最高 55 分）
+      const marginScore = Math.max(0, Math.min(55, (profitMargin + 20) * (55 / 70)));
+      // 收支比维度（最高 45 分，收支比 >= 2.0 得满分）
+      const ratioScore = Math.max(0, Math.min(45, (Math.min(ratio, 2.2) / 2.0) * 45));
+      score = Math.round(marginScore + ratioScore);
+      if (topExpenseCat && topExpenseCat.pct > 40) {
+        score = Math.max(0, score - 6);
+      }
+      if (netProfit < 0) {
+        score = Math.min(score, 52);
+      }
+    }
+
+    let levelText = "预警";
+    let levelClass = "level-warn";
+    if (score >= 80) {
+      levelText = "优秀";
+      levelClass = "level-good";
+    } else if (score >= 60) {
+      levelText = "稳健";
+      levelClass = "level-steady";
+    }
+
+    // 生成 3 条针对性经营建议
+    const advices = [];
+    if (netProfit < 0) {
+      advices.push(
+        `止损优先：当前净亏损 ${formatCurrency(Math.abs(netProfit))}，建议暂缓非必要采购与低转化推广，优先催收应收尾款以回笼现金流。`
+      );
+    } else if (profitMargin !== null && profitMargin < 25) {
+      advices.push(
+        `提升毛利：当前利润率为 ${profitMargin.toFixed(1)}%，建议复盘报价体系或减少低毛利订单，将目标利润率逐步拉升至 30% 以上。`
+      );
+    } else if (totalIncome > 0) {
+      advices.push(
+        `保持节奏：当前利润率达 ${profitMargin.toFixed(1)}%，经营盈利能力良好，建议预留净利润的 20% 作为风险备用金。`
+      );
+    } else {
+      advices.push("补充收入记录：当前筛选范围暂无收入流水，建议核对是否漏记收款或放宽筛选条件后重新体检。");
+    }
+
+    if (topExpenseCat && topExpenseCat.pct > 40) {
+      advices.push(
+        `优化头号成本：「${topExpenseCat.category}」占比高达 ${topExpenseCat.pct.toFixed(1)}%，建议与供应商重新议价、评估分摊方案或设定月度预算上限。`
+      );
+    } else if (topExpenseCat) {
+      advices.push(
+        `盯紧核心支出：「${topExpenseCat.category}」是当前最大支出项（${formatCurrency(topExpenseCat.amount)}），建议按月追踪其投入产出比，防止隐性膨胀。`
+      );
+    } else {
+      advices.push("完善成本归集：当前范围暂无支出项，记得及时记录房租、耗材与推广费，确保利润率统计真实准确。");
+    }
+
+    if (topIncomeTx) {
+      advices.push(
+        `复制高价值订单：最高单笔收入来自「${topIncomeTx.category}」（${formatCurrency(Number(topIncomeTx.amount))}），建议复盘该类客户来源并设计标准化套餐或续费方案。`
+      );
+    } else {
+      advices.push("拓宽获客渠道：建议定期追踪推广费与接单收款的对应关系，集中资源投入高转化的获客渠道。");
+    }
+
+    // 构造筛选范围说明
+    const typeLabel =
+      filters.type === "income" ? "仅收入" : filters.type === "expense" ? "仅支出" : "全部收支";
+    const catLabel = filters.category === "all" ? "全部分类" : `分类：${filters.category}`;
+    const kwLabel = filters.keyword.trim() ? `，关键词：「${filters.keyword.trim()}」` : "";
+    const scopeText = `统计范围：${typeLabel} · ${catLabel}${kwLabel}（共 ${list.length} 笔流水）`;
+
+    const ratioText =
+      ratio === Infinity ? "无支出" : totalExpense > 0 ? `${ratio.toFixed(2)} : 1` : "--";
+    const marginText = profitMargin !== null ? `${profitMargin.toFixed(1)}%` : "--";
+
+    // 生成一键发微信的纯文本报告
+    const alertLines =
+      alerts.length > 0
+        ? alerts.map((a, idx) => `${idx + 1}. ${a.text}`).join("\n")
+        : "✅ 未发现明显财务风险，收支结构较为健康";
+
+    const topIncomeStr = topIncomeTx
+      ? `${formatCurrency(Number(topIncomeTx.amount))}（${topIncomeTx.category}${topIncomeTx.note ? " · " + topIncomeTx.note : ""}，${topIncomeTx.date}）`
+      : "暂无收入记录";
+
+    const topExpenseStr = topExpenseCat
+      ? `${topExpenseCat.category} ${formatCurrency(topExpenseCat.amount)}（占总支出 ${topExpenseCat.pct.toFixed(1)}%）`
+      : "暂无支出记录";
+
+    lastReportPlainText = [
+      `📊 工作室经营体检报告（${formatDateOffset(0)}）`,
+      scopeText,
+      `━━━━━━━━━━━━━━━━`,
+      `🏆 经营健康度：${score} 分【${levelText}】`,
+      `• 总收入：${formatCurrency(totalIncome)}`,
+      `• 总支出：${formatCurrency(totalExpense)}`,
+      `• ${netProfit < 0 ? "净亏损" : "净利润"}：${formatCurrency(netProfit)}（利润率 ${marginText}｜收支比 ${ratioText}）`,
+      ``,
+      `⚠️ 风险预警：`,
+      alertLines,
+      ``,
+      `✨ 核心亮点与最大开销：`,
+      `• 最高单笔收入：${topIncomeStr}`,
+      `• 最大支出分类：${topExpenseStr}`,
+      ``,
+      `💡 3 条经营建议：`,
+      ...advices.map((a, i) => `${i + 1}. ${a}`)
+    ].join("\n");
+
+    return {
+      score,
+      levelText,
+      levelClass,
+      totalIncome,
+      totalExpense,
+      netProfit,
+      marginText,
+      ratioText,
+      alerts,
+      topIncomeTx,
+      topExpenseCat,
+      advices,
+      scopeText
+    };
+  }
+
+  function openHealthReportModal() {
+    const filtered = getFilteredTransactions();
+    const r = buildHealthReport(filtered);
+
+    el.reportScopeText.textContent = r.scopeText;
+
+    const alertsHtml =
+      r.alerts.length > 0
+        ? r.alerts
+            .map(
+              (a) => `
+              <div class="report-alert ${a.type}">
+                <span>${a.type === "danger" ? "🚨" : "⚠️"}</span>
+                <span>${escapeHtml(a.text)}</span>
+              </div>
+            `
+            )
+            .join("")
+        : `<div class="report-alert safe"><span>✅</span><span>当前筛选范围内未发现明显财务风险，收支结构较为健康。</span></div>`;
+
+    const topIncomeHtml = r.topIncomeTx
+      ? `
+        <div class="highlight-value income">+${formatCurrency(Number(r.topIncomeTx.amount))}</div>
+        <div class="highlight-desc">
+          ${escapeHtml(r.topIncomeTx.category)} · ${r.topIncomeTx.note ? escapeHtml(r.topIncomeTx.note) : "—"}（${escapeHtml(r.topIncomeTx.date)}）
+        </div>
+      `
+      : `<div class="highlight-value">—</div><div class="highlight-desc">当前筛选范围暂无收入记录</div>`;
+
+    const topExpenseHtml = r.topExpenseCat
+      ? `
+        <div class="highlight-value expense">-${formatCurrency(r.topExpenseCat.amount)}</div>
+        <div class="highlight-desc">
+          ${escapeHtml(r.topExpenseCat.category)}（占总支出 ${r.topExpenseCat.pct.toFixed(1)}%）
+        </div>
+      `
+      : `<div class="highlight-value">—</div><div class="highlight-desc">当前筛选范围暂无支出记录</div>`;
+
+    el.reportContent.innerHTML = `
+      <div class="report-hero">
+        <div class="report-score-wrap">
+          <div class="report-score-circle ${r.levelClass}">
+            <span class="report-score-num">${r.score}</span>
+            <span class="report-score-unit">/ 100 分</span>
+          </div>
+          <div>
+            <div class="report-level-row">
+              <span class="report-level-title">经营健康度评级</span>
+              <span class="report-level-badge ${r.levelClass}">${r.levelText}</span>
+            </div>
+            <div class="report-metrics-mini">
+              <span>利润率：<strong>${r.marginText}</strong></span>
+              <span>收支比：<strong>${r.ratioText}</strong></span>
+              <span>${r.netProfit < 0 ? "净亏损" : "净利润"}：<strong>${formatCurrency(r.netProfit)}</strong></span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div>
+        <h4 class="report-section-title">自动风险预警</h4>
+        <div class="report-alerts">${alertsHtml}</div>
+      </div>
+
+      <div>
+        <h4 class="report-section-title">核心亮点与最大开销</h4>
+        <div class="report-highlights">
+          <div class="highlight-card">
+            <div class="highlight-label">最高单笔收入</div>
+            ${topIncomeHtml}
+          </div>
+          <div class="highlight-card">
+            <div class="highlight-label">开销最大支出分类</div>
+            ${topExpenseHtml}
+          </div>
+        </div>
+      </div>
+
+      <div>
+        <h4 class="report-section-title">3 条针对性经营建议</h4>
+        <ul class="report-advice-list">
+          ${r.advices.map((item, idx) => `<li><strong>${idx + 1}. </strong>${escapeHtml(item)}</li>`).join("")}
+        </ul>
+      </div>
+    `;
+
+    openModal(el.reportModal);
+  }
+
+  async function copyTextToClipboard(text) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      try {
+        await navigator.clipboard.writeText(text);
+        return true;
+      } catch {
+        // 回退到 execCommand
+      }
+    }
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.select();
+    let ok = false;
+    try {
+      ok = document.execCommand("copy");
+    } catch {
+      ok = false;
+    }
+    document.body.removeChild(ta);
+    return ok;
+  }
+
   // RFC-4180 风格 CSV 解析器（支持引号包裹逗号与双引号转义）
   function parseCsvText(text) {
     const rows = [];
@@ -882,6 +1186,16 @@
         closeModal(el.editModal);
         showToast("账目修改已保存");
       }
+    });
+
+    // 顶部按钮：生成经营体检报告
+    el.btnHealthReport.addEventListener("click", openHealthReportModal);
+
+    // 一键复制体检报告发微信
+    el.btnCopyReport.addEventListener("click", async () => {
+      if (!lastReportPlainText) return;
+      const ok = await copyTextToClipboard(lastReportPlainText);
+      showToast(ok ? "体检报告已复制，可直接粘贴发给微信好友" : "复制失败，请手动选中文本复制");
     });
 
     // 顶部按钮：导出 CSV（带 UTF-8 BOM 防止 Excel 中文乱码）
@@ -1103,7 +1417,7 @@
       });
     });
 
-    [el.editModal, el.recycleModal, el.confirmModal].forEach((modal) => {
+    [el.editModal, el.recycleModal, el.confirmModal, el.reportModal].forEach((modal) => {
       modal.addEventListener("click", (e) => {
         if (e.target === modal) closeModal(modal);
       });

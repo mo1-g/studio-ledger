@@ -24,6 +24,12 @@
       </div>
 
       <div class="topbar-actions">
+        <button id="btnHealthReport" class="btn btn-report" type="button" title="根据当前筛选流水生成经营体检报告">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M22 12h-4l-3 9L9 3l-3 9H2" />
+          </svg>
+          <span>生成经营体检报告</span>
+        </button>
         <button id="btnExportCsv" class="btn btn-secondary" type="button" title="导出为 UTF-8 CSV 表格文件">导出 CSV</button>
         <button id="btnImportCsv" class="btn btn-secondary" type="button" title="从 CSV 表格文件导入账目">导入 CSV</button>
         <input id="csvFileInput" type="file" accept=".csv,text/csv" class="hidden" />
@@ -283,6 +289,32 @@
       </div>
 
       <div id="recycleList" class="recycle-list"></div>
+    </div>
+  </div>
+
+  <!-- 经营体检报告弹窗 -->
+  <div id="reportModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="reportModalTitle">
+    <div class="modal-card modal-report">
+      <div class="modal-header">
+        <div>
+          <h3 id="reportModalTitle">经营体检诊断报告</h3>
+          <p id="reportScopeText" class="modal-subtitle">基于当前筛选流水实时生成</p>
+        </div>
+        <button class="icon-btn" data-close-modal="reportModal" type="button" aria-label="关闭">&times;</button>
+      </div>
+
+      <div id="reportContent" class="report-body"></div>
+
+      <div class="modal-footer report-footer">
+        <button class="btn btn-secondary" data-close-modal="reportModal" type="button">关闭</button>
+        <button id="btnCopyReport" class="btn btn-wechat" type="button">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
+            <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+          </svg>
+          <span>一键复制报告发微信</span>
+        </button>
+      </div>
     </div>
   </div>
 
